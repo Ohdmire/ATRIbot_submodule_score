@@ -13,12 +13,14 @@ LOCAL_COLLECTION_UNRANKSCORE = "unrankscore"
 LOCAL_COLLECTION_BIND = "bind"
 LOCAL_COLLECTION_RANKSCORE = "score"
 LOCAL_COLLECTION_USPUSH = "uspush"
+LOCAL_COLLECTION_SPUSH = "spush"
 LOCAL_COLLECTION_USER_DAILY = "user_daily"
 
 # 远程 MongoDB 配置
 REMOTE_MONGO_URI = remote_mongodb_uri
 REMOTE_DB_NAME = "osu"
 REMOTE_COLLECTION_BIND = "bind"
+REMOTE_COLLECTION_RANKSCORE = "score"
 REMOTE_COLLECTION_UNRANKSCORE = "unrankscore"
 REMOTE_COLLECTION_USER_DAILY = "user_daily"
 
@@ -29,11 +31,13 @@ local_collection_unrankscore = local_db[LOCAL_COLLECTION_UNRANKSCORE]
 local_collection_bind = local_db[LOCAL_COLLECTION_BIND]
 local_collection_rankscore = local_db[LOCAL_COLLECTION_RANKSCORE]
 local_collection_uspush = local_db[LOCAL_COLLECTION_USPUSH]
+local_collection_spush = local_db[LOCAL_COLLECTION_SPUSH]
 local_collection_user_daily = local_db[LOCAL_COLLECTION_USER_DAILY]
 
 remote_client = MongoClient(REMOTE_MONGO_URI)
 remote_db = remote_client[REMOTE_DB_NAME]
 remote_collection_bind = remote_db[REMOTE_COLLECTION_BIND]
+remote_collection_rankscore = remote_db[REMOTE_COLLECTION_RANKSCORE]
 remote_collection_unrankscore= remote_db[REMOTE_COLLECTION_UNRANKSCORE]
 remote_collection_user_daily = remote_db[REMOTE_COLLECTION_USER_DAILY]
 
@@ -86,33 +90,57 @@ def pull_remote_unrankscore_to_local():
         logging.error(e)
         raise HTTPException(status_code=500, detail=f"An error occurred: {str(e)}")
 
-def push_uspush_to_remote():
-
-    count_unrankscore_pushed = 0
-
+def _push_queue_to_remote(queue_col, remote_col, label):
+    pushed_count = 0
     try:
+        queue_ids = list(queue_col.distinct("id"))
+        if not queue_ids:
+            return {"status": "success", "message": f"No {label} to push.", "data": 0}
 
-        # 批量获取远程ID
-        remote_ids = list(remote_collection_unrankscore.distinct("id"))
+        # 只针对队列中的 id 检查远程是否已存在，避免全表 distinct 超限
+        existing_remote_ids = set()
+        batch_size = 5000
+        for idx in range(0, len(queue_ids), batch_size):
+            batch = queue_ids[idx:idx + batch_size]
+            existing_remote_ids.update(
+                remote_col.distinct("id", {"id": {"$in": batch}})
+            )
 
-        # 返回不在远程的所有来自local_uspush的score id
-        to_push_ids = list(local_collection_uspush.distinct(
-            "id", {"id": {"$nin": remote_ids}}
-        ))
-        for i in to_push_ids:
-            new_doc = local_collection_uspush.find_one({"id": i})
-            new_doc.pop('_id', None) # 清除可能冲突的字段
-            remote_collection_unrankscore.update_one({"id":new_doc["id"]},{"$set": new_doc},upsert=True)
-            count_unrankscore_pushed +=1
+        to_push_ids = [sid for sid in queue_ids if sid not in existing_remote_ids]
+        ops = []
+        for idx in range(0, len(to_push_ids), batch_size):
+            batch = to_push_ids[idx:idx + batch_size]
+            for new_doc in queue_col.find({"id": {"$in": batch}}):
+                doc = dict(new_doc)
+                doc.pop("_id", None)
+                ops.append(UpdateOne({"id": doc["id"]}, {"$set": doc}, upsert=True))
+                pushed_count += 1
+            if ops:
+                remote_col.bulk_write(ops)
+                ops.clear()
 
-        # 最后没有任何问题drop掉待push的表
-        local_collection_uspush.delete_many({})
-
-        return {"status": "success", "message": "Sync to Remote completed successfully.","data":count_unrankscore_pushed}
-
+        # 全部推送成功后清空待 push 队列
+        queue_col.delete_many({})
+        return {
+            "status": "success",
+            "message": f"Sync {label} to Remote completed successfully.",
+            "data": pushed_count,
+        }
     except Exception as e:
         logging.error(e)
         raise HTTPException(status_code=500, detail=f"An error occurred: {str(e)}")
+
+
+def push_uspush_to_remote():
+    return _push_queue_to_remote(
+        local_collection_uspush, remote_collection_unrankscore, "unrankscore"
+    )
+
+
+def push_spush_to_remote():
+    return _push_queue_to_remote(
+        local_collection_spush, remote_collection_rankscore, "score"
+    )
 
 
 def get_all_users_id() -> list:
@@ -129,6 +157,9 @@ def write_to_unranked_score(data):
 def write_score_to_us_push_db(data):
     local_collection_uspush.update_one({"id":data["id"]},{"$set": data},upsert=True)
 
+def write_score_to_spush_db(data):
+    local_collection_spush.update_one({"id":data["id"]},{"$set": data},upsert=True)
+
 def write_score_to_db(datas):
     if not isinstance(datas, list):
         return
@@ -141,6 +172,7 @@ def write_score_to_db(datas):
             data["beatmap_id"] = beatmap.get("id")
         if beatmap.get("ranked") in {1, 2, 4}:
             write_to_ranked_socre(data)
+            write_score_to_spush_db(data)
         else:
             write_to_unranked_score(data)
             write_score_to_us_push_db(data)

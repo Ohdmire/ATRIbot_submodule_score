@@ -7,6 +7,7 @@ from api import refresh_token,job_get_pr_info,job_record_user_daily
 from table import (
     get_all_users_id,
     pull_remote_unrankscore_to_local,
+    push_spush_to_remote,
     push_uspush_to_remote,
     sync_remote_bind_to_local,
     sync_user_daily_bidirectional,
@@ -46,6 +47,7 @@ async def app_lifespan(app: FastAPI):
     scheduler.add_job(fetch_all_user_scores, 'cron', hour='2,6,10,14,18,22', minute=0)
     scheduler.add_job(record_all_user_daily, 'cron', hour=4, minute=0)
     scheduler.add_job(sync_user_daily, 'cron', hour=4, minute=15)
+    scheduler.add_job(sync_scores_with_remote, 'cron', hour=5, minute=0)
     scheduler.add_job(sync, 'cron', hour='7,15,23')
     scheduler.start()
     yield
@@ -59,14 +61,23 @@ app = FastAPI(lifespan=app_lifespan)
 async def fetch_all_user_scores():
     users_list = get_all_users_id()
     await job_get_pr_info(users_list)
-    logging.info("已执行抓取操作")
-    result2 = push_uspush_to_remote()
-    logging.info(result2)
-    logging.info("已推送us表到Remote")
-    result3 = pull_remote_unrankscore_to_local()
-    logging.info(result3)
-    logging.info("已拉取us表到本地")
+    logging.info("已执行抓取操作（写入本地 score/unrankscore 及 spush/uspush 队列）")
     return 'finished'
+
+
+@app.api_route("/sync_scores", methods=["GET", "POST"])
+async def sync_scores_with_remote():
+    result1 = push_spush_to_remote()
+    logging.info(f"已推送 spush 表到 Remote score: {result1}")
+    result2 = push_uspush_to_remote()
+    logging.info(f"已推送 uspush 表到 Remote unrankscore: {result2}")
+    result3 = pull_remote_unrankscore_to_local()
+    logging.info(f"已拉取 Remote unrankscore 到本地: {result3}")
+    return {
+        "score_push": result1,
+        "unrankscore_push": result2,
+        "unrankscore_pull": result3,
+    }
 
 @app.api_route("/sync", methods=["GET", "POST"])
 async def sync():
