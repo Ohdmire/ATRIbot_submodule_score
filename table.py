@@ -22,7 +22,6 @@ REMOTE_DB_NAME = "osu"
 REMOTE_COLLECTION_BIND = "bind"
 REMOTE_COLLECTION_RANKSCORE = "score"
 REMOTE_COLLECTION_UNRANKSCORE = "unrankscore"
-REMOTE_COLLECTION_USER_DAILY = "user_daily"
 
 # 初始化本地和远程 MongoDB 连接
 local_client = MongoClient(LOCAL_MONGO_URI)
@@ -39,7 +38,6 @@ remote_db = remote_client[REMOTE_DB_NAME]
 remote_collection_bind = remote_db[REMOTE_COLLECTION_BIND]
 remote_collection_rankscore = remote_db[REMOTE_COLLECTION_RANKSCORE]
 remote_collection_unrankscore= remote_db[REMOTE_COLLECTION_UNRANKSCORE]
-remote_collection_user_daily = remote_db[REMOTE_COLLECTION_USER_DAILY]
 
 
 def sync_remote_bind_to_local():
@@ -219,64 +217,6 @@ def write_user_daily_to_db(userdata, date_str=None):
         {"$set": doc},
         upsert=True,
     )
-
-
-def _load_user_daily_keys(collection):
-    return {
-        (doc["user_id"], doc["date"])
-        for doc in collection.find({}, {"_id": 0, "user_id": 1, "date": 1})
-        if doc.get("user_id") is not None and doc.get("date")
-    }
-
-
-def _copy_missing_user_daily(src_col, dst_col, missing_keys):
-    if not missing_keys:
-        return 0
-    ops = []
-    # 按日期分批查询，避免单条 $or 过大
-    by_date = {}
-    for uid, date_str in missing_keys:
-        by_date.setdefault(date_str, []).append(uid)
-
-    for date_str, uids in by_date.items():
-        for doc in src_col.find({"date": date_str, "user_id": {"$in": uids}}):
-            doc = dict(doc)
-            doc.pop("_id", None)
-            ops.append(
-                UpdateOne(
-                    {"user_id": doc["user_id"], "date": doc["date"]},
-                    {"$setOnInsert": doc},
-                    upsert=True,
-                )
-            )
-    if ops:
-        dst_col.bulk_write(ops)
-    return len(ops)
-
-
-def sync_user_daily_bidirectional():
-    try:
-        local_keys = _load_user_daily_keys(local_collection_user_daily)
-        remote_keys = _load_user_daily_keys(remote_collection_user_daily)
-
-        missing_in_remote = local_keys - remote_keys
-        missing_in_local = remote_keys - local_keys
-
-        pushed = _copy_missing_user_daily(
-            local_collection_user_daily, remote_collection_user_daily, missing_in_remote
-        )
-        pulled = _copy_missing_user_daily(
-            remote_collection_user_daily, local_collection_user_daily, missing_in_local
-        )
-
-        return {
-            "status": "success",
-            "pushed_to_remote": pushed,
-            "pulled_to_local": pulled,
-        }
-    except Exception as e:
-        logging.error(e)
-        raise HTTPException(status_code=500, detail=f"An error occurred: {str(e)}")
 
 
 

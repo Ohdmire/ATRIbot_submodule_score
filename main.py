@@ -11,7 +11,6 @@ from table import (
     push_spush_to_remote,
     push_uspush_to_remote,
     sync_remote_bind_to_local,
-    sync_user_daily_bidirectional,
 )
 import logging
 
@@ -47,7 +46,6 @@ async def app_lifespan(app: FastAPI):
     scheduler.add_job(refresh_token, 'interval', seconds=3600)
     scheduler.add_job(fetch_all_user_scores, 'cron', hour='2,6,10,14,18,22', minute=0)
     scheduler.add_job(record_all_user_daily, 'cron', hour=4, minute=0)
-    scheduler.add_job(sync_user_daily, 'cron', hour=4, minute=15)
     scheduler.add_job(sync_scores_with_remote, 'cron', hour=5, minute=0)
     scheduler.add_job(sync, 'cron', hour='7,15,23')
     scheduler.start()
@@ -100,13 +98,6 @@ async def record_all_user_daily():
     await job_record_user_daily(users_list)
     logging.info(f"已记录 {len(users_list)} 位绑定用户的昨日 statistics 到 user_daily")
     return 'finished'
-
-
-@app.api_route("/sync_user_daily", methods=["GET", "POST"])
-async def sync_user_daily():
-    result = sync_user_daily_bidirectional()
-    logging.info(f"已双向同步 user_daily: {result}")
-    return result
 
 if __name__ == '__main__':
     uvicorn.run('main:app', host='0.0.0.0', port=8009, reload=True, timeout_keep_alive=120)
