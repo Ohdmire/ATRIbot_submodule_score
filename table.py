@@ -66,29 +66,45 @@ def sync_remote_bind_to_local():
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"An error occurred: {str(e)}")
 
-def pull_remote_unrankscore_to_local():
+def _load_score_ids(collection):
+    cursor = collection.find({}, {"_id": 0, "id": 1})
+    if hasattr(cursor, "batch_size"):
+        cursor = cursor.batch_size(10000)
+    return {doc["id"] for doc in cursor if doc.get("id") is not None}
 
-    count_unrankscore_pulled = 0
+
+def _pull_remote_to_local(remote_col, local_col, label, batch_size=2000):
+    pulled_count = 0
     try:
+        local_ids = _load_score_ids(local_col)
+        remote_ids = _load_score_ids(remote_col)
+        missing_ids = list(remote_ids - local_ids)
 
-        # 批量获取本地ID
-        local_ids = list(local_collection_unrankscore.distinct("id"))
-        
-        # 返回不在本地 在远程的score id
-        to_insert_ids = list(remote_collection_unrankscore.distinct(
-            "id", {"id": {"$nin": local_ids}}
-        ))
-        for i in to_insert_ids:
-            new_doc = remote_collection_unrankscore.find_one({"id": i})
-            new_doc.pop('_id', None) # 清除可能冲突的字段
-            local_collection_unrankscore.update_one({"id":new_doc["id"]},{"$set": new_doc},upsert=True)
-            count_unrankscore_pulled +=1
+        for idx in range(0, len(missing_ids), batch_size):
+            batch = missing_ids[idx:idx + batch_size]
+            ops = []
+            for new_doc in remote_col.find({"id": {"$in": batch}}):
+                doc = dict(new_doc)
+                doc.pop("_id", None)
+                ops.append(UpdateOne({"id": doc["id"]}, {"$set": doc}, upsert=True))
+                pulled_count += 1
+            if ops:
+                local_col.bulk_write(ops, ordered=False)
 
-        return {"status": "success", "message": "Pull remote successfully.","data":count_unrankscore_pulled}
-    
+        return {
+            "status": "success",
+            "message": f"Pull remote {label} successfully.",
+            "data": pulled_count,
+        }
     except Exception as e:
         logging.error(e)
         raise HTTPException(status_code=500, detail=f"An error occurred: {str(e)}")
+
+
+def pull_remote_unrankscore_to_local():
+    return _pull_remote_to_local(
+        remote_collection_unrankscore, local_collection_unrankscore, "unrankscore"
+    )
 
 def _push_queue_to_remote(queue_col, remote_col, label):
     pushed_count = 0
