@@ -1,7 +1,10 @@
+from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 from pymongo import MongoClient
 from config import remote_mongodb_uri,local_mongodb_uri
 import logging
+
+BEIJING_TZ = timezone(timedelta(hours=8))
 
 # 本地 MongoDB 配置
 LOCAL_MONGO_URI = local_mongodb_uri
@@ -10,6 +13,7 @@ LOCAL_COLLECTION_UNRANKSCORE = "unrankscore"
 LOCAL_COLLECTION_BIND = "bind"
 LOCAL_COLLECTION_RANKSCORE = "score"
 LOCAL_COLLECTION_USPUSH = "uspush"
+LOCAL_COLLECTION_USER_DAILY = "user_daily"
 
 # 远程 MongoDB 配置
 REMOTE_MONGO_URI = remote_mongodb_uri
@@ -24,6 +28,7 @@ local_collection_unrankscore = local_db[LOCAL_COLLECTION_UNRANKSCORE]
 local_collection_bind = local_db[LOCAL_COLLECTION_BIND]
 local_collection_rankscore = local_db[LOCAL_COLLECTION_RANKSCORE]
 local_collection_uspush = local_db[LOCAL_COLLECTION_USPUSH]
+local_collection_user_daily = local_db[LOCAL_COLLECTION_USER_DAILY]
 
 remote_client = MongoClient(REMOTE_MONGO_URI)
 remote_db = remote_client[REMOTE_DB_NAME]
@@ -110,15 +115,8 @@ def push_uspush_to_remote():
 
 def get_all_users_id() -> list:
 
-    users_list = []
-
     users = local_collection_bind.find()
-
-    for user in users:
-
-        users_list.append(user["user_id"])
-
-    return users_list
+    return list(dict.fromkeys(user["user_id"] for user in users if user.get("user_id")))
 
 def write_to_ranked_socre(data):
     local_collection_rankscore.update_one({"id":data["id"]},{"$set": data},upsert=True)
@@ -130,13 +128,41 @@ def write_score_to_us_push_db(data):
     local_collection_uspush.update_one({"id":data["id"]},{"$set": data},upsert=True)
 
 def write_score_to_db(datas):
+    if not isinstance(datas, list):
+        return
 
     for data in datas:
-        if data["beatmap"]["ranked"] == 1 or data["beatmap"]["ranked"] == 2 or data["beatmap"]["ranked"] == 4:
+        if not isinstance(data, dict):
+            continue
+        beatmap = data.get("beatmap") if isinstance(data.get("beatmap"), dict) else {}
+        if "beatmap_id" not in data and beatmap.get("id") is not None:
+            data["beatmap_id"] = beatmap.get("id")
+        if beatmap.get("ranked") in {1, 2, 4}:
             write_to_ranked_socre(data)
         else:
             write_to_unranked_score(data)
             write_score_to_us_push_db(data)
+
+
+def write_user_daily_to_db(userdata, date_str=None):
+    if not isinstance(userdata, dict) or not userdata.get("id"):
+        return
+    now = datetime.now(BEIJING_TZ)
+    if date_str is None:
+        date_str = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+
+    doc = {
+        "user_id": userdata["id"],
+        "username": userdata.get("username"),
+        "date": date_str,
+        "updated_at": now.isoformat(),
+        "statistics": userdata.get("statistics") or {},
+    }
+    local_collection_user_daily.update_one(
+        {"user_id": userdata["id"], "date": date_str},
+        {"$set": doc},
+        upsert=True,
+    )
 
 
 
