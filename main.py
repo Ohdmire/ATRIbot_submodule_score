@@ -6,6 +6,7 @@ import uvicorn
 from api import refresh_token,job_get_pr_info,job_record_user_daily
 from table import (
     get_all_users_id,
+    pull_remote_score_to_local,
     pull_remote_unrankscore_to_local,
     push_spush_to_remote,
     push_uspush_to_remote,
@@ -78,6 +79,13 @@ async def sync_scores_with_remote():
         "unrankscore_push": result2,
         "unrankscore_pull": result3,
     }
+
+
+@app.api_route("/pull_score", methods=["GET", "POST"])
+async def pull_score():
+    result = pull_remote_score_to_local()
+    logging.info(f"已手动拉取 Remote score 到本地: {result}")
+    return result
 
 @app.api_route("/sync", methods=["GET", "POST"])
 async def sync():

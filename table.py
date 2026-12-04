@@ -106,6 +106,12 @@ def pull_remote_unrankscore_to_local():
         remote_collection_unrankscore, local_collection_unrankscore, "unrankscore"
     )
 
+
+def pull_remote_score_to_local():
+    return _pull_remote_to_local(
+        remote_collection_rankscore, local_collection_rankscore, "score"
+    )
+
 def _push_queue_to_remote(queue_col, remote_col, label):
     pushed_count = 0
     try:
