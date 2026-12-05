@@ -187,6 +187,8 @@ def write_score_to_db(datas):
     for data in datas:
         if not isinstance(data, dict):
             continue
+        if data.get("passed") is False or data.get("rank") == "F":
+            continue
         beatmap = data.get("beatmap") if isinstance(data.get("beatmap"), dict) else {}
         if "beatmap_id" not in data and beatmap.get("id") is not None:
             data["beatmap_id"] = beatmap.get("id")

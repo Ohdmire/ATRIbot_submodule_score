@@ -29,7 +29,7 @@ def refresh_token():
 refresh_token()
 
 async def get_user_passrecent_info(user_id, session):
-    url = f'https://osu.ppy.sh/api/v2/users/{user_id}/scores/recent?legacy_only=0&include_fails=1&mode=osu&limit=100'
+    url = f'https://osu.ppy.sh/api/v2/users/{user_id}/scores/recent?legacy_only=0&include_fails=0&mode=osu&limit=100'
     try:
         async with session.get(url, headers=headers) as response:
             if response.status == 429:  # 遇到429错误
